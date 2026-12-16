@@ -1,8 +1,7 @@
-<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
-<title>Carteo</title>
-<meta name="claude:search" content="Application pour créer des présentations faites de cartes interactives : on place des zones cliquables sur un fond ou une image, et un clic affiche le texte, l'image ou la carte choisie. Comptes avec nom et mot de passe, éditeur visuel pas à pas, mode présentation plein écran, partage par lien et export PDF. Thème sombre, proche d'un éditeur de diapositives ou d'une carte mentale.">
-<meta name="claude:viewport-fit-sides" content="cover">
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="description" content="Créez et partagez des présentations interactives avec des cartes, des images et des zones cliquables."><meta name="theme-color" content="#0a0c16"><title>Carteo — présentations interactives</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Sora:wght@600;700&display=swap">
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1"></script>
 <style>
 /* Concept : un atelier sombre en trois colonnes (cartes / scène / réglages), la scène 16:9 est le seul élément lumineux. */
 :root{
@@ -67,6 +66,14 @@ input[type=color]{width:44px;height:34px;padding:0;border:1px solid var(--line);
 .deck h3{font-size:16px;overflow-wrap:anywhere}
 .empty{border:1px dashed var(--line);border-radius:16px;padding:32px;margin-top:22px}
 .empty h2{font-size:20px;margin-bottom:10px}
+.admin-section{margin-top:30px}
+.admin-section h2{font-size:20px;margin-bottom:14px}
+.admin-users{display:grid;gap:10px}
+.admin-user{display:flex;align-items:center;justify-content:space-between;gap:16px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px}
+.admin-user strong{overflow-wrap:anywhere}
+.role{display:inline-flex;padding:3px 9px;border-radius:999px;background:var(--surface2);color:var(--muted);font-size:12px;font-weight:600}
+.role.admin{background:rgba(124,108,255,.2);color:#c7c0ff}
+.project-owner{font-size:13px;color:var(--muted)}
 
 /* scène */
 .stage{position:relative;width:100%;aspect-ratio:16/9;container-type:inline-size;overflow:hidden;border-radius:10px;background:#111;user-select:none;-webkit-user-select:none}
@@ -156,6 +163,7 @@ input[type=color]{width:44px;height:34px;padding:0;border:1px solid var(--line);
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 
+ </head><body>
 <div id="app"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -179,7 +187,7 @@ function h(tag,props,...kids){
 }
 const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const lsSet=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};
-const S={db:null,dl:null,ready:false,user:null,decks:[],decksLoaded:false,deck:null,cardId:null,selId:null,mode:'auth',unsub:null,saving:Promise.resolve(),t:null,rt:null,dirty:false};
+const S={db:null,dl:null,ready:false,user:null,userId:null,profile:null,decks:[],decksLoaded:false,adminProfiles:[],adminDecks:[],deck:null,cardId:null,selId:null,mode:'auth',saving:Promise.resolve(),t:null,rt:null,dirty:false};
 const E={};
 const app=$('#app');
 const imgCache=new Map();
@@ -202,38 +210,32 @@ function confirmBox(text,ok){
 const uerr=(userMsg,extra)=>Object.assign(new Error(userMsg),{userMsg},extra||{});
 
 /* ---------- Comptes ---------- */
-const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
-async function hashPw(pw,salt){
-  if(!(window.crypto&&crypto.subtle))throw uerr('Ce navigateur ne permet pas de protéger les mots de passe.');
-  const enc=new TextEncoder();
-  const k=await crypto.subtle.importKey('raw',enc.encode(pw),'PBKDF2',false,['deriveBits']);
-  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode(salt),iterations:150000},k,256);
-  return hex(bits);
-}
-function writeErr(ex){
+const usernameEmail=name=>name+'@users.carteo.invalid';
+function backendError(ex){
   if(ex&&ex.userMsg)return ex;
-  if(ex&&ex.code==='invalid_argument')return uerr('Votre accès est en lecture seule. Demandez le niveau « Contributeur » à la personne qui a partagé cette page.');
-  if(ex&&ex.code==='quota_exceeded')return uerr('L’espace de stockage de ce site est plein.');
-  return uerr('Le service n’a pas répondu. Réessayez dans un instant.');
+  if(ex&&ex.code==='23505')return uerr('Ce nom d’utilisateur est déjà pris.');
+  return uerr('Le service n’a pas répondu. Vérifiez la configuration et réessayez.');
 }
 async function login(name,pw){
-  let snap;
-  try{snap=await S.db.doc('accounts/'+name).get()}catch(ex){throw writeErr(ex)}
-  const d=snap.exists?snap.data():null;
-  const bad=uerr('Nom ou mot de passe incorrect.',{fail:true});
-  if(!d)throw bad;
-  if(await hashPw(pw,d.salt)!==d.hash)throw bad;
+  const {data,error}=await S.db.auth.signInWithPassword({email:usernameEmail(name),password:pw});
+  if(error){
+    if(error.code==='invalid_credentials'||error.code==='user_not_found'||error.status===400)
+      throw uerr('Nom d’utilisateur ou mot de passe incorrect.',{fail:true});
+    throw backendError(error);
+  }
+  return data.user;
 }
 async function register(name,pw){
-  const ref=S.db.doc('accounts/'+name);
-  try{
-    const lease=await ref.acquire({holder:uid(),ttlMs:4000});
-    if(!lease.acquired)throw uerr('Création en cours pour ce nom, réessayez dans quelques secondes.');
-    const snap=await ref.get();
-    if(snap.exists&&snap.data()&&snap.data().hash)throw uerr('Ce nom est déjà pris. Choisissez-en un autre ou connectez-vous.');
-    const salt=hex(crypto.getRandomValues(new Uint8Array(16)));
-    await ref.set({salt,hash:await hashPw(pw,salt),created:Date.now()});
-  }catch(ex){throw writeErr(ex)}
+  const {data,error}=await S.db.auth.signUp({
+    email:usernameEmail(name),password:pw,options:{data:{username:name}}
+  });
+  if(error){
+    const message=String(error.message||'').toLowerCase();
+    if(error.code==='23505'||error.code==='user_already_exists'||message.includes('duplicate'))throw uerr('Ce nom d’utilisateur est déjà pris.');
+    throw backendError(error);
+  }
+  if(!data.session)throw uerr('La confirmation par e-mail est activée dans Supabase. Désactive-la pour permettre les inscriptions par nom d’utilisateur.');
+  return data.user;
 }
 
 function viewAuth(msg){
@@ -242,7 +244,7 @@ function viewAuth(msg){
   const err=h('div',{class:'err',id:'auth-err',role:'alert'},msg||'');
   const status=h('span',{class:'chip',id:'auth-status'},'Connexion au service…');
   const u=h('input',{id:'f-user',type:'text',autocomplete:'username',placeholder:'ex. marie',maxlength:'20',autocapitalize:'none',spellcheck:'false'});
-  const p=h('input',{id:'f-pass',type:'password',autocomplete:'current-password',placeholder:'Au moins 6 caractères'});
+  const p=h('input',{id:'f-pass',type:'password',autocomplete:'current-password',placeholder:'Au moins 10 caractères'});
   const p2=h('input',{id:'f-pass2',type:'password',autocomplete:'new-password',placeholder:'Retapez le mot de passe'});
   const row2=h('label',{class:'field',hidden:true},h('span',null,'Confirmer le mot de passe'),p2);
   const eye=h('button',{type:'button',onclick:()=>{const s=p.type==='password';p.type=s?'text':'password';p2.type=p.type;eye.textContent=s?'Masquer':'Afficher'}},'Afficher');
@@ -266,13 +268,13 @@ function viewAuth(msg){
     if(!S.ready){err.textContent='Connexion au service en cours, patientez quelques secondes.';return}
     const name=u.value.trim().toLowerCase();
     if(!/^[a-z0-9_-]{3,20}$/.test(name)){err.textContent='Le nom doit faire 3 à 20 caractères : lettres sans accent, chiffres, - ou _.';return}
-    if(p.value.length<6){err.textContent='Le mot de passe doit faire au moins 6 caractères.';return}
+    if(p.value.length<10){err.textContent='Le mot de passe doit contenir au moins 10 caractères.';return}
     if(tab==='register'&&p.value!==p2.value){err.textContent='Les deux mots de passe ne sont pas identiques.';return}
     if(Date.now()<lockUntil){err.textContent='Trop d’essais. Patientez quelques secondes.';return}
     go.disabled=true;
     try{
-      if(tab==='login')await login(name,p.value);else await register(name,p.value);
-      enter(name);
+      const user=tab==='login'?await login(name,p.value):await register(name,p.value);
+      await enter(user.id);
     }catch(ex){
       err.textContent=ex.userMsg||'Une erreur est survenue. Réessayez.';
       if(ex.fail){fails++;if(fails>=5){lockUntil=Date.now()+15000;fails=0}}
@@ -296,30 +298,36 @@ function setStatus(ok,msg){
 }
 function setAuthMsg(m){const e=$('#auth-err');if(e)e.textContent=m}
 
-function enter(name){
-  S.user=name;lsSet('carteo.user',name);
-  subscribeDecks();
+async function enter(userId){
+  const {data:profile,error}=await S.db.from('profiles').select('id,username,role').eq('id',userId).single();
+  if(error||!profile)throw backendError(error);
+  S.user=profile.username;S.userId=profile.id;S.profile=profile;
+  await loadDecks();
   viewHome();
 }
-function logout(){
-  if(S.unsub){S.unsub();S.unsub=null}
-  S.user=null;S.decks=[];S.deck=null;lsSet('carteo.user',null);
+async function logout(){
+  const {error}=await S.db.auth.signOut();
+  if(error){toast('Impossible de fermer la session.',true);return}
+  S.user=null;S.userId=null;S.profile=null;S.decks=[];S.deck=null;
+  S.adminProfiles=[];S.adminDecks=[];imgCache.clear();
   viewAuth();
 }
-function subscribeDecks(){
-  if(S.unsub)S.unsub();
-  S.decks=[];S.decksLoaded=false;
-  S.unsub=S.db.collection('decks').where('owner','==',S.user).onSnapshot(snap=>{
-    S.decks=snap.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>(b.updated||0)-(a.updated||0));
-    S.decksLoaded=true;
-    if(S.mode==='home')viewHome();
-  },()=>{toast('Impossible de charger vos présentations.',true)});
+async function loadDecks(){
+  S.decksLoaded=false;
+  const {data,error}=await S.db.from('decks').select('id,owner,title,shared,payload,updated_at,created_at')
+    .eq('owner',S.userId).order('updated_at',{ascending:false});
+  if(error)throw backendError(error);
+  S.decks=(data||[]).map(row=>({...row.payload,id:row.id,owner:row.owner,shared:row.shared,updated:Date.parse(row.updated_at)||0}));
+  S.decksLoaded=true;
 }
 
 /* ---------- Images ---------- */
 function getImg(id){
   if(!id)return Promise.resolve(null);
-  if(!imgCache.has(id))imgCache.set(id,S.db.doc('images/'+id).get().then(s=>s.exists?s.data().data:null).catch(()=>null));
+  if(!imgCache.has(id))imgCache.set(id,S.db.from('images').select('data').eq('id',id).maybeSingle().then(({data,error})=>{
+    if(error)throw error;
+    return data?data.data:null;
+  }).catch(()=>null));
   return imgCache.get(id);
 }
 function fillImg(node,id){getImg(id).then(d=>{if(d)node.style.backgroundImage='url("'+d+'")'})}
@@ -346,7 +354,8 @@ async function shrink(file){
 async function storeImage(file){
   const data=await shrink(file);
   const id=uid();
-  try{await S.db.doc('images/'+id).set({owner:S.user,data})}catch(ex){throw writeErr(ex)}
+  const {error}=await S.db.from('images').insert({id,owner:S.userId,data});
+  if(error)throw backendError(error);
   imgCache.set(id,Promise.resolve(data));
   return id;
 }
@@ -437,25 +446,112 @@ function viewHome(){
   app.replaceChildren(h('div',{class:'shell'},
     h('div',{class:'bar'},
       h('div',{class:'brand'},h('i'),'Carteo'),
-      h('div',{class:'row'},h('span',{class:'muted'},'Connecté : '+S.user),h('button',{class:'btn',onclick:logout},'Se déconnecter'))),
+      h('div',{class:'row'},
+        S.profile&&S.profile.role==='admin'?h('button',{class:'btn',onclick:viewAdmin},'Administration'):null,
+        h('span',{class:'muted'},'Connecté : '+S.user),
+        h('button',{class:'btn',onclick:passwordModal},'Changer le mot de passe'),
+        h('button',{class:'btn',onclick:logout},'Se déconnecter'))),
     h('div',{class:'row',style:'justify-content:space-between'},
       h('h2',{style:'font-size:24px'},'Mes présentations'),
       h('button',{class:'btn primary big',onclick:newDeck},'Nouvelle présentation')),
     body));
 }
+async function viewAdmin(){
+  if(!S.profile||S.profile.role!=='admin'){viewHome();return}
+  S.mode='admin';
+  app.replaceChildren(h('div',{class:'shell'},
+    h('div',{class:'bar'},h('div',{class:'brand'},h('i'),'Carteo · Administration'),
+      h('div',{class:'row'},h('button',{class:'btn',onclick:viewHome},'← Mes présentations'),
+        h('button',{class:'btn',onclick:logout},'Se déconnecter'))),
+    h('p',{class:'muted'},'Chargement des comptes et des présentations…')));
+  const [profilesResult,decksResult]=await Promise.all([
+    S.db.from('profiles').select('id,username,role,created_at').order('username'),
+    S.db.from('decks').select('id,owner,title,shared,payload,updated_at,created_at').order('updated_at',{ascending:false})
+  ]);
+  if(profilesResult.error||decksResult.error){
+    toast('Impossible de charger les données administrateur.',true);
+    viewHome();return;
+  }
+  S.adminProfiles=profilesResult.data||[];
+  const names=new Map(S.adminProfiles.map(p=>[p.id,p.username]));
+  S.adminDecks=(decksResult.data||[]).map(row=>({...row.payload,id:row.id,owner:row.owner,ownerUsername:names.get(row.owner)||'Compte supprimé',shared:row.shared,updated:Date.parse(row.updated_at)||0}));
+  const users=h('div',{class:'admin-users'});
+  for(const p of S.adminProfiles){
+    users.append(h('div',{class:'admin-user'},
+      h('div',null,h('strong',null,p.username),' ',h('span',{class:'role'+(p.role==='admin'?' admin':'')},p.role==='admin'?'Administrateur':'Utilisateur')),
+      h('button',{class:'btn'+(p.role==='admin'?' danger':''),
+        disabled:p.id===S.userId&&p.role==='admin',
+        onclick:()=>changeRole(p,p.role==='admin'?'user':'admin')},
+        p.role==='admin'?'Retirer admin':'Accorder admin')));
+  }
+  const projects=h('div',{class:'deckgrid'});
+  for(const d of S.adminDecks){
+    const th=h('div',{class:'stage thumb'});
+    if(d.cards&&d.cards[0])paintCard(th,d.cards[0],{thumb:true});
+    projects.append(h('div',{class:'deck'},th,
+      h('div',null,h('h3',null,d.title||'Sans titre'),
+        h('div',{class:'project-owner'},'Créé par '+d.ownerUsername),
+        h('div',{class:'muted',style:'font-size:13px'},(d.cards||[]).length+' carte'+((d.cards||[]).length>1?'s':'')+' · '+(d.shared?'Partagée':'Privée'))),
+      h('button',{class:'btn primary',onclick:()=>present(d,0)},'Consulter la présentation')));
+  }
+  app.replaceChildren(h('div',{class:'shell'},
+    h('div',{class:'bar'},h('div',{class:'brand'},h('i'),'Carteo · Administration'),
+      h('div',{class:'row'},h('button',{class:'btn',onclick:viewHome},'← Mes présentations'),
+        h('span',{class:'muted'},'Connecté : '+S.user),
+        h('button',{class:'btn',onclick:passwordModal},'Changer le mot de passe'),
+        h('button',{class:'btn',onclick:logout},'Se déconnecter'))),
+    h('div',{class:'admin-section'},
+      h('h2',null,'Comptes utilisateurs · '+S.adminProfiles.length),
+      users),
+    h('div',{class:'admin-section'},
+      h('h2',null,'Toutes les présentations · '+S.adminDecks.length),
+      S.adminDecks.length?projects:h('p',{class:'muted'},'Aucune présentation.'))));
+}
+async function changeRole(profile,role){
+  const action=role==='admin'?'accorder les droits administrateur à':'retirer les droits administrateur de';
+  if(!await confirmBox('Confirmer : '+action+' « '+profile.username+' » ?',role==='admin'?'Accorder admin':'Retirer admin'))return;
+  const {error}=await S.db.rpc('set_carteo_user_role',{target_user_id:profile.id,new_role:role});
+  if(error){toast(error.message==='The last administrator cannot be demoted'?'Le dernier administrateur ne peut pas être rétrogradé.':'Modification du rôle impossible.',true);return}
+  toast('Rôle mis à jour');
+  await viewAdmin();
+}
+function passwordModal(){
+  const first=h('input',{type:'password',autocomplete:'new-password',minlength:'10',placeholder:'Au moins 10 caractères'});
+  const second=h('input',{type:'password',autocomplete:'new-password',minlength:'10',placeholder:'Retapez le mot de passe'});
+  const err=h('div',{class:'err',role:'alert'});
+  const modal=h('div',{class:'modal'},h('form',{class:'box',role:'dialog','aria-label':'Changer le mot de passe'},
+    h('h3',null,'Changer le mot de passe'),
+    fld('Nouveau mot de passe',first),
+    fld('Confirmation',second),err,
+    h('div',{class:'row end'},
+      h('button',{class:'btn',type:'button',onclick:()=>modal.remove()},'Annuler'),
+      h('button',{class:'btn primary',type:'submit'},'Enregistrer'))));
+  modal.querySelector('form').addEventListener('submit',async ev=>{
+    ev.preventDefault();err.textContent='';
+    if(first.value.length<10){err.textContent='Le mot de passe doit contenir au moins 10 caractères.';return}
+    if(first.value!==second.value){err.textContent='Les mots de passe ne correspondent pas.';return}
+    const {error}=await S.db.auth.updateUser({password:first.value});
+    if(error){err.textContent='Impossible de modifier le mot de passe. Réessayez.';return}
+    modal.remove();toast('Mot de passe modifié');
+  });
+  document.body.append(modal);
+}
 async function newDeck(){
   const id=uid(),d=starterDeck();
-  try{await S.db.doc('decks/'+id).set(d);openEditor(id,d)}
-  catch(ex){toast(writeErr(ex).userMsg,true)}
+  try{
+    const {error}=await S.db.from('decks').insert({
+      id,owner:S.userId,title:d.title,shared:false,payload:d,updated_at:new Date().toISOString()
+    });
+    if(error)throw error;
+    await loadDecks();openEditor(id,d);
+  }catch(ex){toast(backendError(ex).userMsg,true)}
 }
 async function removeDeck(d){
   try{
-    const ids=new Set();
-    for(const c of d.cards){if(c.bgImg)ids.add(c.bgImg);for(const e of c.els){if(e.img)ids.add(e.img);if(e.reveal&&e.reveal.img)ids.add(e.reveal.img)}}
-    await S.db.doc('decks/'+d.id).delete();
-    for(const i of ids)S.db.doc('images/'+i).delete().catch(()=>{});
-    toast('Présentation supprimée');
-  }catch(ex){toast(writeErr(ex).userMsg,true)}
+    const {error}=await S.db.from('decks').delete().eq('id',d.id);
+    if(error)throw error;
+    await loadDecks();viewHome();toast('Présentation supprimée');
+  }catch(ex){toast(backendError(ex).userMsg,true)}
 }
 
 /* ---------- Enregistrement ---------- */
@@ -472,13 +568,23 @@ function flush(){
   S.dirty=false;
   const d=structuredClone(S.deck),id=d.id;delete d.id;
   S.saving=S.saving.then(async()=>{
-    try{await S.db.doc('decks/'+id).set(d);setSaved('Enregistré')}
-    catch(ex){setSaved('Échec de l’enregistrement',true);toast(ex&&ex.code==='invalid_argument'?'Présentation trop volumineuse ou accès en lecture seule.':'Enregistrement impossible. Vos modifications restent à l’écran.',true);S.dirty=true}
+    try{
+      const {error}=await S.db.from('decks').update({
+        title:d.title||'Sans titre',shared:!!d.shared,payload:d,updated_at:new Date().toISOString()
+      }).eq('id',id);
+      if(error)throw error;
+      setSaved('Enregistré');
+    }catch(ex){
+      setSaved('Échec de l’enregistrement',true);
+      toast('Enregistrement impossible. Vérifiez votre connexion ; vos modifications restent à l’écran.',true);
+      S.dirty=true;
+    }
   });
   return S.saving;
 }
 async function leaveEdit(){
   await flush();
+  try{await loadDecks()}catch(ex){toast(backendError(ex).userMsg,true)}
   S.deck=null;S.selId=null;E.stage=null;
   viewHome();
 }
@@ -505,7 +611,7 @@ function viewEdit(){
     h('div',{class:'top'},
       h('button',{class:'btn',onclick:leaveEdit},'← Mes présentations'),title,E.saved,h('span',{class:'sp'}),
       h('button',{class:'btn',onclick:shareModal},'Partager'),
-      S.dl?h('button',{class:'btn',onclick:()=>exportPdf(S.deck)},'Exporter en PDF'):null,
+      h('button',{class:'btn',onclick:()=>exportPdf(S.deck)},'Exporter en PDF'),
       h('button',{class:'btn primary',onclick:()=>{flush();present(S.deck,S.deck.cards.findIndex(c=>c.id===S.cardId))}},'Présenter')),
     h('div',{class:'work'},
       h('div',{class:'side railbox'},h('h2',null,'Cartes'),E.railList,
@@ -789,9 +895,10 @@ async function openFromHash(){
   const m=/^#v-([a-z0-9]+)$/.exec(location.hash||'');
   if(!m||!S.ready)return;
   try{
-    const snap=await S.db.doc('decks/'+m[1]).get();
-    const d=snap.exists?snap.data():null;
-    if(d&&(d.shared||d.owner===S.user)){present({...d,id:m[1]},0,{viewer:true})}
+    const {data:row,error}=await S.db.from('decks').select('id,owner,shared,payload').eq('id',m[1]).maybeSingle();
+    if(error)throw error;
+    const d=row?{...row.payload,id:row.id,owner:row.owner,shared:row.shared}:null;
+    if(d){present(d,0,{viewer:true})}
     else toast('Cette présentation est introuvable ou privée.',true);
   }catch(e){toast('Impossible d’ouvrir cette présentation.',true)}
 }
@@ -867,7 +974,6 @@ async function drawCard(card,W,H,reveal){
 }
 async function exportPdf(deck){
   if(!window.jspdf){toast('L’export PDF n’a pas pu se charger. Vérifiez votre connexion.',true);return}
-  if(!S.dl){toast('L’enregistrement de fichiers n’est pas disponible ici.',true);return}
   toast('Création du PDF…');
   try{
     try{await document.fonts.ready}catch(e){}
@@ -881,7 +987,8 @@ async function exportPdf(deck){
       }
     }
     const name=((deck.title||'presentation').replace(/[^\p{L}\p{N} _-]/gu,'').trim()||'presentation')+'.pdf';
-    await S.dl.save({filename:name,data:doc.output('blob')});
+    if(S.dl)await S.dl.save({filename:name,data:doc.output('blob')});
+    else doc.save(name);
     toast('PDF prêt');
   }catch(ex){
     if(ex&&ex.code==='declined')return;
@@ -891,15 +998,33 @@ async function exportPdf(deck){
 
 /* ---------- Démarrage ---------- */
 viewAuth();
-const slow=setTimeout(()=>{if(!S.ready)setAuthMsg('Le service met du temps à répondre. Ouvrez cette page depuis Claude, connecté à votre compte.')},10000);
 (async()=>{
-  try{if(window.claude&&claude.use){claude.use('downloads').then(d=>{S.dl=d;if(S.mode==='edit')viewEdit()}).catch(()=>{});S.db=await claude.use('db')}}catch(e){S.db=null}
-  clearTimeout(slow);
-  if(!S.db){setStatus(false,'Service indisponible');setAuthMsg('Ce site doit être ouvert depuis Claude avec un compte connecté pour enregistrer les comptes et les présentations.');return}
-  S.ready=true;setStatus(true);setAuthMsg('');
-  const saved=lsGet('carteo.user');
-  if(saved&&/^[a-z0-9_-]{3,20}$/.test(saved))enter(saved);
-  openFromHash();
+  const cfg=window.CARTEO_CONFIG||{};
+  if(!cfg.supabaseUrl||!cfg.supabaseAnonKey){
+    setStatus(false,'Configuration requise');
+    setAuthMsg('Le service de comptes n’est pas encore configuré. Ajoutez l’URL et la clé publique Supabase dans config.js.');
+    return;
+  }
+  if(!window.supabase||!window.supabase.createClient){
+    setStatus(false,'Bibliothèque indisponible');
+    setAuthMsg('Impossible de charger le service de comptes. Vérifiez votre connexion et rechargez la page.');
+    return;
+  }
+  try{
+    S.db=window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseAnonKey,{
+      auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}
+    });
+    S.dl=window.claude&&claude.use?await claude.use('downloads').catch(()=>null):null;
+    S.ready=true;setStatus(true);
+    const {data,error}=await S.db.auth.getSession();
+    if(error)throw error;
+    if(data.session)await enter(data.session.user.id);
+    else setAuthMsg('');
+    await openFromHash();
+  }catch(ex){
+    S.ready=false;setStatus(false,'Service indisponible');
+    setAuthMsg('Connexion au service impossible. Vérifiez la configuration Supabase et réessayez.');
+  }
 })();
 })();
 </script>

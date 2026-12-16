@@ -1,0 +1,39 @@
+# Carteo
+
+Carteo is a browser-based editor for interactive presentations. The public site is hosted on GitHub Pages; Supabase provides username/password authentication and persistent data.
+
+## Configure the backend
+
+1. Create a Supabase project.
+2. Open **SQL Editor**, paste and run [`supabase/setup.sql`](supabase/setup.sql).
+3. In **Authentication → Providers → Email**, disable email confirmations. Carteo uses usernames and does not ask users for an email address.
+4. In **Project Settings → API**, copy the project URL and the public anon/publishable key into `config.js`:
+
+   ```js
+   window.CARTEO_CONFIG = {
+     supabaseUrl: "https://YOUR-PROJECT.supabase.co",
+     supabaseAnonKey: "YOUR-PUBLIC-ANON-OR-PUBLISHABLE-KEY"
+   };
+   ```
+
+   The anon/publishable key is intended for browser use. Never put a `service_role` or secret key in this file.
+5. Deploy the changed `config.js` and `index.html` to GitHub Pages.
+6. Create the first account in Carteo. In Supabase **SQL Editor**, promote that account to the initial administrator, replacing `your_username`:
+
+   ```sql
+   update public.profiles
+   set role = 'admin'
+   where username = lower('your_username');
+   ```
+
+   After that, administrators can manage roles in Carteo's **Administration** screen.
+
+## Access rules
+
+- Users can read and edit their own presentations.
+- Administrators can see every account and presentation. The administration screen is read-only for other users' presentations.
+- A presentation marked as shared can be viewed by anyone with its link. Its linked images are readable only while referenced by a shared presentation.
+- Role changes are checked by a database function; the last administrator cannot demote themself or be removed.
+- Users can change their password while signed in. Because accounts use usernames and no recovery email, a forgotten password must be handled by the site owner in Supabase Auth.
+
+Passwords are handled by Supabase Auth and are never stored in Carteo tables or source files.

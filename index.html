@@ -225,7 +225,7 @@ function backendError(ex){
     return uerr('Les tables Carteo sont introuvables. Vérifiez que le script setup.sql a bien été exécuté dans le bon projet Supabase.');
   if(ex&&['42501','PGRST301'].includes(ex.code))
     return uerr('Supabase a refusé l’accès aux données. Vérifiez que le script setup.sql a été exécuté entièrement dans le bon projet.');
-  if(ex&&ex.status===429)return uerr('Trop de tentatives. Patientez quelques minutes avant de réessayer.');
+  if(ex&&ex.status===429)return uerr('La protection Supabase a temporairement limité les essais. Attendez quelques minutes avant de réessayer. La connexion Carteo demande seulement votre nom d’utilisateur et votre mot de passe.');
   if(ex&&ex.status>=500)return uerr('Supabase rencontre une erreur temporaire. Réessayez dans quelques minutes.');
   if(ex){
     const code=String(ex.code||'').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,32);

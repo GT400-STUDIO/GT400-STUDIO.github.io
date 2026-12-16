@@ -214,6 +214,8 @@ const usernameEmail=name=>name+'@users.carteo.invalid';
 function backendError(ex){
   if(ex&&ex.userMsg)return ex;
   if(ex&&ex.code==='23505')return uerr('Ce nom d’utilisateur est déjà pris.');
+  if(ex&&ex.code==='email_provider_disabled')
+    return uerr('Le fournisseur Email est désactivé dans Supabase. Activez Email dans Authentication → Providers → Email. Désactivez seulement Confirm email, pas le fournisseur Email.');
   const message=String(ex&&ex.message||'').toLowerCase();
   if(ex instanceof TypeError||message.includes('failed to fetch')||message.includes('networkerror')||message.includes('fetch failed'))
     return uerr('Supabase est injoignable depuis ce navigateur. Vérifiez votre connexion, puis réessayez.');

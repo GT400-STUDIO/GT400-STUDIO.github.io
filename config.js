@@ -1,4 +1,4 @@
 window.CARTEO_CONFIG = {
-  supabaseUrl: "",
+  supabaseUrl: "https://fpzgvmbuonmuexhfqhgp.supabase.co",
   supabaseAnonKey: ""
 };

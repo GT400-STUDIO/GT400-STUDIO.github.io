@@ -39,7 +39,22 @@ input[type=color]{width:44px;height:34px;padding:0;border:1px solid var(--line);
 .err{color:var(--danger);font-size:14px;min-height:21px}
 
 /* connexion */
-.auth{min-height:100vh;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:48px;align-items:center;max-width:1040px;margin:0 auto;padding-block:32px}
+.auth{min-height:100vh;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(360px,.9fr);gap:clamp(32px,7vw,88px);align-items:center;max-width:1160px;margin:0 auto;padding-block:48px}
+.auth .pitch{max-width:580px}
+.auth .pitch .brand{margin-bottom:34px}
+.auth .pitch h1{max-width:13ch;font-size:clamp(38px,5vw,58px);letter-spacing:-.04em}
+.auth .pitch p.lead{max-width:43ch;line-height:1.7}
+.auth-card{padding:clamp(24px,4vw,36px);box-shadow:0 24px 80px rgba(0,0,0,.24)}
+.auth-eyebrow{display:inline-flex;align-items:center;gap:8px;color:#c7c0ff;background:rgba(124,108,255,.12);border:1px solid rgba(124,108,255,.24);padding:5px 10px;border-radius:999px;font-size:12px;font-weight:600;letter-spacing:.02em}
+.auth-eyebrow::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent)}
+.auth-title{font-size:24px;margin:18px 0 8px}
+.auth-copy{font-size:14px;min-height:42px}
+.auth-card .tabs{margin-top:24px}
+.auth-card .field{margin-bottom:16px}
+.auth-card input[type=email],.auth-card input[type=password]{min-height:44px}
+.auth-card .btn.primary.big{min-height:44px}
+.auth-card .err{margin:2px 0}
+.auth-card .chip{margin-left:auto}
 .brand{font-family:var(--display);font-weight:700;font-size:22px;letter-spacing:.01em;display:flex;align-items:center;gap:10px}
 .brand i{width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,var(--accent),var(--cyan));display:inline-block}
 .pitch h1{font-size:clamp(30px,4.4vw,46px);margin:22px 0 14px}
@@ -154,11 +169,25 @@ input[type=color]{width:44px;height:34px;padding:0;border:1px solid var(--line);
 .check input{margin-top:4px;accent-color:var(--accent)}
 
 @media (max-width:1000px){
-  .auth{grid-template-columns:minmax(0,1fr);gap:28px}
+  .auth{grid-template-columns:minmax(0,1fr);gap:28px;max-width:620px;padding-block:36px}
+  .auth .pitch .brand{margin-bottom:20px}
+  .auth .pitch h1{font-size:clamp(34px,8vw,46px);max-width:16ch;margin:0 0 12px}
+  .auth .pitch p.lead{font-size:15px}
+  .auth .steps{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:20px}
+  .auth .steps li{grid-template-columns:1fr;gap:8px;font-size:12px}
+  .auth .steps li::before{width:26px;height:26px}
   .work{grid-template-columns:minmax(0,1fr)}
   .rail{flex-direction:row;max-height:none;overflow-x:auto;overflow-y:hidden}
   .rail .cardbtn{flex:0 0 150px}
   .railbox{order:2}
+}
+@media (max-width:520px){
+  .auth{padding-block:24px}
+  .auth .steps{grid-template-columns:1fr;gap:10px}
+  .auth .steps li{grid-template-columns:26px 1fr;align-items:center;font-size:13px}
+  .auth-card{padding:22px}
+  .auth-card .row{align-items:stretch}
+  .auth-card .chip{width:100%;margin-left:0}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -262,6 +291,8 @@ function viewAuth(msg){
   let tab='login',fails=0,lockUntil=0;
   const err=h('div',{class:'err',id:'auth-err',role:'alert'},msg||'');
   const status=h('span',{class:'chip',id:'auth-status'},'Connexion au service…');
+  const heading=h('h2',{class:'auth-title'},'Bon retour');
+  const subheading=h('p',{class:'muted auth-copy'},'Connectez-vous pour retrouver vos présentations.');
   const u=h('input',{id:'f-user',type:'email',autocomplete:'email',placeholder:'ex. marie@exemple.fr',maxlength:'254',autocapitalize:'none',spellcheck:'false'});
   const p=h('input',{id:'f-pass',type:'password',autocomplete:'current-password',placeholder:'Au moins 10 caractères'});
   const p2=h('input',{id:'f-pass2',type:'password',autocomplete:'new-password',placeholder:'Retapez le mot de passe'});
@@ -286,6 +317,10 @@ function viewAuth(msg){
     tab=t;err.textContent='';
     t1.classList.toggle('on',t==='login');t2.classList.toggle('on',t==='register');
     row2.hidden=t==='login';forgot.hidden=t==='register';go.textContent=t==='login'?'Se connecter':'Créer mon compte';
+    heading.textContent=t==='login'?'Bon retour':'Créez votre compte';
+    subheading.textContent=t==='login'
+      ?'Connectez-vous pour retrouver vos présentations.'
+      :'Inscrivez-vous avec votre adresse e-mail et choisissez un mot de passe.';
     p.autocomplete=t==='login'?'current-password':'new-password';
   }
   const form=h('form',{novalidate:true},
@@ -315,13 +350,15 @@ function viewAuth(msg){
   app.replaceChildren(h('div',{class:'auth'},
     h('div',{class:'pitch'},
       h('div',{class:'brand'},h('i'),'Carteo'),
-      h('h1',null,'Des présentations où chaque zone cache quelque chose'),
-      h('p',{class:'lead'},'Posez des zones cliquables sur une image ou un fond. Pendant la présentation, un clic affiche le texte, l’image ou la carte que vous avez choisis.'),
+      h('h1',null,'Des présentations qui prennent vie.'),
+      h('p',{class:'lead'},'Créez des cartes interactives, révélez du contenu au clic et partagez vos idées avec élégance.'),
       h('ol',{class:'steps'},
         h('li',null,h('div',null,h('b',null,'Créez une carte'),h('br'),'Choisissez un fond, ajoutez du texte et des images.')),
         h('li',null,h('div',null,h('b',null,'Ajoutez des zones'),h('br'),'Glissez-les où vous voulez, puis écrivez ce qu’elles révèlent.')),
         h('li',null,h('div',null,h('b',null,'Présentez ou partagez'),h('br'),'Plein écran, lien de partage ou export PDF.')))),
-    h('div',{class:'card'},form)));
+    h('div',{class:'card auth-card'},
+      h('span',{class:'auth-eyebrow'},'Votre espace créatif'),
+      heading,subheading,form)));
   if(S.ready)setStatus(true);
 }
 function setStatus(ok,msg){

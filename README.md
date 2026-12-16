@@ -2,6 +2,8 @@
 
 Carteo is a browser-based editor for interactive presentations. The public site is hosted on GitHub Pages; Supabase provides email/password authentication and persistent data.
 
+The workspace includes customizable starter templates for interactive presentations, creative portfolios, and product launches.
+
 ## Configure the backend
 
 1. Create a Supabase project.

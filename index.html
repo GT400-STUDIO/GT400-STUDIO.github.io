@@ -26,7 +26,7 @@ button{font:inherit;color:inherit}
 .btn.big{padding:12px 18px;font-size:15px}
 .btn.ghost{background:transparent}
 :focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
-input[type=text],input[type=password],textarea,select{width:100%;background:var(--field);border:1px solid var(--line);color:var(--fg);border-radius:10px;padding:9px 11px;font:inherit;font-size:14px}
+input[type=text],input[type=email],input[type=password],textarea,select{width:100%;background:var(--field);border:1px solid var(--line);color:var(--fg);border-radius:10px;padding:9px 11px;font:inherit;font-size:14px}
 textarea{resize:vertical;min-height:84px}
 input[type=range]{width:100%;accent-color:var(--accent)}
 input[type=color]{width:44px;height:34px;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--field)}
@@ -210,10 +210,10 @@ function confirmBox(text,ok){
 const uerr=(userMsg,extra)=>Object.assign(new Error(userMsg),{userMsg},extra||{});
 
 /* ---------- Comptes ---------- */
-const usernameEmail=name=>name+'@users.carteo.example.com';
 function backendError(ex){
   if(ex&&ex.userMsg)return ex;
-  if(ex&&ex.code==='23505')return uerr('Ce nom d’utilisateur est déjà pris.');
+  if(ex&&ex.code==='23505')return uerr('Cette adresse e-mail est déjà associée à un compte.');
+  if(ex&&ex.code==='email_address_invalid')return uerr('Cette adresse e-mail est refusée par Supabase. Vérifiez qu’elle est écrite correctement et utilisez une vraie adresse.');
   if(ex&&ex.code==='email_provider_disabled')
     return uerr('Le fournisseur Email est désactivé dans Supabase. Activez Email dans Authentication → Providers → Email. Désactivez seulement Confirm email, pas le fournisseur Email.');
   const message=String(ex&&ex.message||'').toLowerCase();
@@ -225,7 +225,7 @@ function backendError(ex){
     return uerr('Les tables Carteo sont introuvables. Vérifiez que le script setup.sql a bien été exécuté dans le bon projet Supabase.');
   if(ex&&['42501','PGRST301'].includes(ex.code))
     return uerr('Supabase a refusé l’accès aux données. Vérifiez que le script setup.sql a été exécuté entièrement dans le bon projet.');
-  if(ex&&ex.status===429)return uerr('La protection Supabase a temporairement limité les essais. Attendez quelques minutes avant de réessayer. La connexion Carteo demande seulement votre nom d’utilisateur et votre mot de passe.');
+  if(ex&&ex.status===429)return uerr('La protection Supabase a temporairement limité les essais. Attendez quelques minutes avant de réessayer. La connexion Carteo demande seulement votre adresse e-mail et votre mot de passe.');
   if(ex&&ex.status>=500)return uerr('Supabase rencontre une erreur temporaire. Réessayez dans quelques minutes.');
   if(ex){
     const code=String(ex.code||'').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,32);
@@ -236,24 +236,24 @@ function backendError(ex){
   return uerr('Le service n’a pas répondu. Vérifiez la configuration et réessayez.');
 }
 async function login(name,pw){
-  const {data,error}=await S.db.auth.signInWithPassword({email:usernameEmail(name),password:pw});
+  const {data,error}=await S.db.auth.signInWithPassword({email:name,password:pw});
   if(error){
     if(error.code==='invalid_credentials'||error.code==='user_not_found'||error.status===400)
-      throw uerr('Nom d’utilisateur ou mot de passe incorrect.',{fail:true});
+      throw uerr('Adresse e-mail ou mot de passe incorrect.',{fail:true});
     throw backendError(error);
   }
   return data.user;
 }
 async function register(name,pw){
   const {data,error}=await S.db.auth.signUp({
-    email:usernameEmail(name),password:pw,options:{data:{username:name}}
+    email:name,password:pw
   });
   if(error){
     const message=String(error.message||'').toLowerCase();
-    if(error.code==='23505'||error.code==='user_already_exists'||message.includes('duplicate'))throw uerr('Ce nom d’utilisateur est déjà pris.');
+    if(error.code==='23505'||error.code==='user_already_exists'||message.includes('duplicate'))throw uerr('Cette adresse e-mail est déjà associée à un compte.');
     throw backendError(error);
   }
-  if(!data.session)throw uerr('La confirmation par e-mail est activée dans Supabase. Désactive-la pour permettre les inscriptions par nom d’utilisateur.');
+  if(!data.session)throw uerr('La confirmation par e-mail est activée. Désactive-la dans Supabase pour autoriser la connexion immédiate après inscription.');
   return data.user;
 }
 
@@ -262,7 +262,7 @@ function viewAuth(msg){
   let tab='login',fails=0,lockUntil=0;
   const err=h('div',{class:'err',id:'auth-err',role:'alert'},msg||'');
   const status=h('span',{class:'chip',id:'auth-status'},'Connexion au service…');
-  const u=h('input',{id:'f-user',type:'text',autocomplete:'username',placeholder:'ex. marie',maxlength:'20',autocapitalize:'none',spellcheck:'false'});
+  const u=h('input',{id:'f-user',type:'email',autocomplete:'email',placeholder:'ex. marie@exemple.fr',maxlength:'254',autocapitalize:'none',spellcheck:'false'});
   const p=h('input',{id:'f-pass',type:'password',autocomplete:'current-password',placeholder:'Au moins 10 caractères'});
   const p2=h('input',{id:'f-pass2',type:'password',autocomplete:'new-password',placeholder:'Retapez le mot de passe'});
   const row2=h('label',{class:'field',hidden:true},h('span',null,'Confirmer le mot de passe'),p2);
@@ -270,26 +270,39 @@ function viewAuth(msg){
   const go=h('button',{class:'btn primary big',type:'submit'},'Se connecter');
   const t1=h('button',{type:'button',class:'on',onclick:()=>sw('login')},'Se connecter');
   const t2=h('button',{type:'button',onclick:()=>sw('register')},'Créer un compte');
+  const forgot=h('button',{type:'button',class:'btn ghost',style:'padding-inline:0;color:var(--muted)',onclick:async()=>{
+    err.textContent='';
+    const email=u.value.trim().toLowerCase();
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){err.textContent='Saisissez votre adresse e-mail pour recevoir un lien de réinitialisation.';return}
+    forgot.disabled=true;
+    try{
+      const {error}=await S.db.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
+      if(error)throw error;
+      toast('Si un compte correspond à cette adresse, un lien de réinitialisation va être envoyé.');
+    }catch(ex){err.textContent=backendError(ex).userMsg}
+    finally{forgot.disabled=false}
+  }},'Mot de passe oublié ?');
   function sw(t){
     tab=t;err.textContent='';
     t1.classList.toggle('on',t==='login');t2.classList.toggle('on',t==='register');
-    row2.hidden=t==='login';go.textContent=t==='login'?'Se connecter':'Créer mon compte';
+    row2.hidden=t==='login';forgot.hidden=t==='register';go.textContent=t==='login'?'Se connecter':'Créer mon compte';
     p.autocomplete=t==='login'?'current-password':'new-password';
   }
   const form=h('form',{novalidate:true},
     h('div',{class:'tabs'},t1,t2),
-    h('label',{class:'field'},h('span',null,'Nom d’utilisateur'),u,h('small',null,'3 à 20 caractères : lettres sans accent, chiffres, - ou _')),
+    h('label',{class:'field'},h('span',null,'Adresse e-mail'),u),
     h('label',{class:'field'},h('span',null,'Mot de passe'),h('div',{class:'pw'},p,eye)),
     row2,err,
-    h('div',{class:'row',style:'justify-content:space-between;margin-top:6px'},go,status));
+    h('div',{class:'row',style:'justify-content:space-between;margin-top:6px'},go,status),
+    h('div',{class:'row',style:'justify-content:flex-end'},forgot));
   form.addEventListener('submit',async ev=>{
     ev.preventDefault();err.textContent='';
     if(!S.ready){err.textContent='Connexion au service en cours, patientez quelques secondes.';return}
     const name=u.value.trim().toLowerCase();
-    if(!/^[a-z0-9_-]{3,20}$/.test(name)){err.textContent='Le nom doit faire 3 à 20 caractères : lettres sans accent, chiffres, - ou _.';return}
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(name)){err.textContent='Saisissez une adresse e-mail valide.';return}
     if(p.value.length<10){err.textContent='Le mot de passe doit contenir au moins 10 caractères.';return}
     if(tab==='register'&&p.value!==p2.value){err.textContent='Les deux mots de passe ne sont pas identiques.';return}
-    if(Date.now()<lockUntil){err.textContent='Trop d’essais. Patientez quelques secondes.';return}
+    if(Date.now()<lockUntil){err.textContent='Trop d’essais. Patientez quelques secondes avant de réessayer.';return}
     go.disabled=true;
     try{
       const user=tab==='login'?await login(name,p.value):await register(name,p.value);
@@ -318,13 +331,13 @@ function setStatus(ok,msg){
 function setAuthMsg(m){const e=$('#auth-err');if(e)e.textContent=m}
 
 async function enter(userId){
-  const {data:profile,error}=await S.db.from('profiles').select('id,username,role').eq('id',userId).single();
+  const {data:profile,error}=await S.db.from('profiles').select('id,email,role').eq('id',userId).single();
   if(error){
     if(error.code==='PGRST116')throw uerr('Ce compte n’a pas de profil Carteo. Vérifiez que setup.sql a été exécuté, puis recréez le compte.');
     throw backendError(error);
   }
   if(!profile)throw uerr('Profil Carteo introuvable. Vérifiez que setup.sql a été exécuté, puis recréez le compte.');
-  S.user=profile.username;S.userId=profile.id;S.profile=profile;
+  S.user=profile.email;S.userId=profile.id;S.profile=profile;
   await loadDecks();
   viewHome();
 }
@@ -488,7 +501,7 @@ async function viewAdmin(){
         h('button',{class:'btn',onclick:logout},'Se déconnecter'))),
     h('p',{class:'muted'},'Chargement des comptes et des présentations…')));
   const [profilesResult,decksResult]=await Promise.all([
-    S.db.from('profiles').select('id,username,role,created_at').order('username'),
+    S.db.from('profiles').select('id,email,role,created_at').order('email'),
     S.db.from('decks').select('id,owner,title,shared,payload,updated_at,created_at').order('updated_at',{ascending:false})
   ]);
   if(profilesResult.error||decksResult.error){
@@ -496,12 +509,12 @@ async function viewAdmin(){
     viewHome();return;
   }
   S.adminProfiles=profilesResult.data||[];
-  const names=new Map(S.adminProfiles.map(p=>[p.id,p.username]));
+  const names=new Map(S.adminProfiles.map(p=>[p.id,p.email]));
   S.adminDecks=(decksResult.data||[]).map(row=>({...row.payload,id:row.id,owner:row.owner,ownerUsername:names.get(row.owner)||'Compte supprimé',shared:row.shared,updated:Date.parse(row.updated_at)||0}));
   const users=h('div',{class:'admin-users'});
   for(const p of S.adminProfiles){
     users.append(h('div',{class:'admin-user'},
-      h('div',null,h('strong',null,p.username),' ',h('span',{class:'role'+(p.role==='admin'?' admin':'')},p.role==='admin'?'Administrateur':'Utilisateur')),
+      h('div',null,h('strong',null,p.email),' ',h('span',{class:'role'+(p.role==='admin'?' admin':'')},p.role==='admin'?'Administrateur':'Utilisateur')),
       h('button',{class:'btn'+(p.role==='admin'?' danger':''),
         disabled:p.id===S.userId&&p.role==='admin',
         onclick:()=>changeRole(p,p.role==='admin'?'user':'admin')},
@@ -532,7 +545,7 @@ async function viewAdmin(){
 }
 async function changeRole(profile,role){
   const action=role==='admin'?'accorder les droits administrateur à':'retirer les droits administrateur de';
-  if(!await confirmBox('Confirmer : '+action+' « '+profile.username+' » ?',role==='admin'?'Accorder admin':'Retirer admin'))return;
+  if(!await confirmBox('Confirmer : '+action+' « '+profile.email+' » ?',role==='admin'?'Accorder admin':'Retirer admin'))return;
   const {error}=await S.db.rpc('set_carteo_user_role',{target_user_id:profile.id,new_role:role});
   if(error){toast(error.message==='The last administrator cannot be demoted'?'Le dernier administrateur ne peut pas être rétrogradé.':'Modification du rôle impossible.',true);return}
   toast('Rôle mis à jour');
@@ -555,6 +568,7 @@ function passwordModal(){
     if(first.value!==second.value){err.textContent='Les mots de passe ne correspondent pas.';return}
     const {error}=await S.db.auth.updateUser({password:first.value});
     if(error){err.textContent='Impossible de modifier le mot de passe. Réessayez.';return}
+    history.replaceState(null,'',location.pathname+location.search);
     modal.remove();toast('Mot de passe modifié');
   });
   document.body.append(modal);
@@ -1039,9 +1053,13 @@ viewAuth();
     });
     S.dl=window.claude&&claude.use?await claude.use('downloads').catch(()=>null):null;
     S.ready=true;setStatus(true);
+    const recovering=location.hash.includes('type=recovery');
     const {data,error}=await S.db.auth.getSession();
     if(error)throw error;
-    if(data.session)await enter(data.session.user.id);
+    if(data.session){
+      await enter(data.session.user.id);
+      if(recovering)passwordModal();
+    }
     else setAuthMsg('');
     await openFromHash();
   }catch(ex){

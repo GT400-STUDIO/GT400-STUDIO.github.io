@@ -1,12 +1,12 @@
 # Carteo
 
-Carteo is a browser-based editor for interactive presentations. The public site is hosted on GitHub Pages; Supabase provides username/password authentication and persistent data.
+Carteo is a browser-based editor for interactive presentations. The public site is hosted on GitHub Pages; Supabase provides email/password authentication and persistent data.
 
 ## Configure the backend
 
 1. Create a Supabase project.
-2. Open **SQL Editor**, paste and run [`supabase/setup.sql`](supabase/setup.sql).
-3. In **Authentication → Providers → Email**, disable email confirmations. Carteo uses usernames and does not ask users for an email address.
+2. Open **SQL Editor**, paste and run the current [`supabase/setup.sql`](supabase/setup.sql). If you ran an earlier Carteo setup, run this updated script again to migrate profiles to email addresses; it keeps presentation data.
+3. In **Authentication → Providers → Email**, keep the Email provider enabled and disable **Confirm email** for immediate sign-in after registration.
 4. In **Project Settings → API**, copy the project URL and the public anon/publishable key into `config.js`:
 
    ```js
@@ -18,15 +18,16 @@ Carteo is a browser-based editor for interactive presentations. The public site 
 
    The anon/publishable key is intended for browser use. Never put a `service_role` or secret key in this file.
 5. Deploy the changed `config.js` and `index.html` to GitHub Pages.
-6. Create the first account in Carteo. In Supabase **SQL Editor**, promote that account to the initial administrator, replacing `your_username`:
+6. Create the first account in Carteo using a real email address. In Supabase **SQL Editor**, promote that account to the initial administrator, replacing `you@example.com`:
 
    ```sql
    update public.profiles
    set role = 'admin'
-   where username = lower('your_username');
+   where email = lower('you@example.com');
    ```
 
    After that, administrators can manage roles in Carteo's **Administration** screen.
+7. For password recovery emails to reach users, configure custom SMTP in Supabase **Project Settings → Authentication → SMTP Settings** and add `https://gt400-studio.github.io` to **Authentication → URL Configuration → Redirect URLs**.
 
 ## Access rules
 
@@ -34,6 +35,6 @@ Carteo is a browser-based editor for interactive presentations. The public site 
 - Administrators can see every account and presentation. The administration screen is read-only for other users' presentations.
 - A presentation marked as shared can be viewed by anyone with its link. Its linked images are readable only while referenced by a shared presentation.
 - Role changes are checked by a database function; the last administrator cannot demote themself or be removed.
-- Users can change their password while signed in. Because accounts use usernames and no recovery email, a forgotten password must be handled by the site owner in Supabase Auth.
+- Users can change their password while signed in or request a reset link by email. Password recovery requires working SMTP delivery in Supabase.
 
 Passwords are handled by Supabase Auth and are never stored in Carteo tables or source files.

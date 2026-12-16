@@ -1,9 +1,18 @@
 create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
-  username text not null unique check (username ~ '^[a-z0-9_-]{3,20}$'),
+  email text not null,
   role text not null default 'user' check (role in ('user', 'admin')),
   created_at timestamptz not null default now()
 );
+
+alter table public.profiles add column if not exists email text;
+update public.profiles p
+set email = lower(u.email)
+from auth.users u
+where p.id = u.id and p.email is null and u.email is not null;
+alter table public.profiles drop column if exists username;
+alter table public.profiles alter column email set not null;
+create unique index if not exists profiles_email_idx on public.profiles (email);
 
 create table if not exists public.decks (
   id text primary key check (id ~ '^[a-z0-9]+$'),
@@ -79,15 +88,27 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
-declare
-  requested_username text := pg_catalog.lower(pg_catalog.btrim(new.raw_user_meta_data ->> 'username'));
 begin
-  if requested_username is null or requested_username !~ '^[a-z0-9_-]{3,20}$' then
-    raise exception 'Invalid Carteo username';
+  if new.email is null or pg_catalog.strpos(new.email, '@') < 2 then
+    raise exception 'A valid email is required for a Carteo profile';
   end if;
 
-  insert into public.profiles (id, username)
-  values (new.id, requested_username);
+  insert into public.profiles (id, email)
+  values (new.id, pg_catalog.lower(pg_catalog.btrim(new.email)));
+  return new;
+end;
+$$;
+
+create or replace function public.update_carteo_profile_email()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.profiles
+  set email = pg_catalog.lower(pg_catalog.btrim(new.email))
+  where id = new.id;
   return new;
 end;
 $$;
@@ -96,6 +117,13 @@ drop trigger if exists on_carteo_user_created on auth.users;
 create trigger on_carteo_user_created
   after insert on auth.users
   for each row execute function public.create_carteo_profile();
+
+drop trigger if exists on_carteo_user_email_updated on auth.users;
+create trigger on_carteo_user_email_updated
+  after update of email on auth.users
+  for each row
+  when (old.email is distinct from new.email)
+  execute function public.update_carteo_profile_email();
 
 create or replace function public.set_carteo_user_role(
   target_user_id uuid,

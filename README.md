@@ -4,6 +4,8 @@ Carteo is a browser-based editor for interactive presentations. The public site 
 
 The workspace includes customizable starter templates for interactive presentations, creative portfolios, and product launches.
 
+In the editor, add and style text, images, interactive zones, and decorative shapes. Text supports multiple fonts, emphasis, and alignment; cards have coordinated color palettes, gradient backgrounds, and selectable presentation transitions. PDF exports include decorative shapes and text styling.
+
 ## Configure the backend
 
 1. Create a Supabase project.

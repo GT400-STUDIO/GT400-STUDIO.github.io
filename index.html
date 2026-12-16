@@ -214,6 +214,15 @@ const usernameEmail=name=>name+'@users.carteo.invalid';
 function backendError(ex){
   if(ex&&ex.userMsg)return ex;
   if(ex&&ex.code==='23505')return uerr('Ce nom d’utilisateur est déjà pris.');
+  const message=String(ex&&ex.message||'').toLowerCase();
+  if(ex instanceof TypeError||message.includes('failed to fetch')||message.includes('networkerror')||message.includes('fetch failed'))
+    return uerr('Supabase est injoignable depuis ce navigateur. Vérifiez votre connexion, puis réessayez.');
+  if(ex&&(ex.status===401||ex.status===403)||message.includes('invalid api key')||message.includes('invalid jwt'))
+    return uerr('La clé publique Supabase est refusée. Vérifiez la clé Publishable configurée pour ce projet.');
+  if(ex&&(ex.status===404||String(ex.code||'').startsWith('PGRST'))||message.includes('does not exist'))
+    return uerr('Les tables Carteo sont introuvables. Vérifiez que le script setup.sql a bien été exécuté dans le bon projet Supabase.');
+  if(ex&&ex.status===429)return uerr('Trop de tentatives. Patientez quelques minutes avant de réessayer.');
+  if(ex&&ex.status>=500)return uerr('Supabase rencontre une erreur temporaire. Réessayez dans quelques minutes.');
   return uerr('Le service n’a pas répondu. Vérifiez la configuration et réessayez.');
 }
 async function login(name,pw){
@@ -300,7 +309,11 @@ function setAuthMsg(m){const e=$('#auth-err');if(e)e.textContent=m}
 
 async function enter(userId){
   const {data:profile,error}=await S.db.from('profiles').select('id,username,role').eq('id',userId).single();
-  if(error||!profile)throw backendError(error);
+  if(error){
+    if(error.code==='PGRST116')throw uerr('Ce compte n’a pas de profil Carteo. Vérifiez que setup.sql a été exécuté, puis recréez le compte.');
+    throw backendError(error);
+  }
+  if(!profile)throw uerr('Profil Carteo introuvable. Vérifiez que setup.sql a été exécuté, puis recréez le compte.');
   S.user=profile.username;S.userId=profile.id;S.profile=profile;
   await loadDecks();
   viewHome();

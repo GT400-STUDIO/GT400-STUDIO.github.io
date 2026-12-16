@@ -210,7 +210,7 @@ function confirmBox(text,ok){
 const uerr=(userMsg,extra)=>Object.assign(new Error(userMsg),{userMsg},extra||{});
 
 /* ---------- Comptes ---------- */
-const usernameEmail=name=>name+'@users.carteo.invalid';
+const usernameEmail=name=>name+'@users.carteo.example.com';
 function backendError(ex){
   if(ex&&ex.userMsg)return ex;
   if(ex&&ex.code==='23505')return uerr('Ce nom d’utilisateur est déjà pris.');

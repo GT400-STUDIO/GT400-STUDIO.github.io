@@ -1,15 +1,26 @@
 create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   email text not null,
+  display_name text not null default '',
   role text not null default 'user' check (role in ('user', 'admin')),
   created_at timestamptz not null default now()
 );
 
 alter table public.profiles add column if not exists email text;
+alter table public.profiles add column if not exists display_name text not null default '';
 update public.profiles p
 set email = lower(u.email)
 from auth.users u
 where p.id = u.id and p.email is null and u.email is not null;
+update public.profiles p
+set display_name = coalesce(
+  nullif(pg_catalog.btrim(u.raw_user_meta_data ->> 'display_name'), ''),
+  nullif(pg_catalog.btrim(u.raw_user_meta_data ->> 'full_name'), ''),
+  nullif(pg_catalog.btrim(u.raw_user_meta_data ->> 'name'), ''),
+  pg_catalog.split_part(u.email, '@', 1)
+)
+from auth.users u
+where p.id = u.id and (p.display_name is null or p.display_name = '');
 alter table public.profiles drop column if exists username;
 alter table public.profiles alter column email set not null;
 create unique index if not exists profiles_email_idx on public.profiles (email);
@@ -93,8 +104,17 @@ begin
     raise exception 'A valid email is required for a Carteo profile';
   end if;
 
-  insert into public.profiles (id, email)
-  values (new.id, pg_catalog.lower(pg_catalog.btrim(new.email)));
+  insert into public.profiles (id, email, display_name)
+  values (
+    new.id,
+    pg_catalog.lower(pg_catalog.btrim(new.email)),
+    coalesce(
+      nullif(pg_catalog.btrim(new.raw_user_meta_data ->> 'display_name'), ''),
+      nullif(pg_catalog.btrim(new.raw_user_meta_data ->> 'full_name'), ''),
+      nullif(pg_catalog.btrim(new.raw_user_meta_data ->> 'name'), ''),
+      pg_catalog.split_part(new.email, '@', 1)
+    )
+  );
   return new;
 end;
 $$;

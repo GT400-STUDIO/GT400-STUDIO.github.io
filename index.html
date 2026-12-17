@@ -365,9 +365,9 @@ async function login(name,pw){
   }
   return data.user;
 }
-async function register(name,pw){
+async function register(name,pw,displayName){
   const {data,error}=await S.db.auth.signUp({
-    email:name,password:pw
+    email:name,password:pw,options:{data:{display_name:displayName}}
   });
   if(error){
     const message=String(error.message||'').toLowerCase();
@@ -385,6 +385,8 @@ function viewAuth(msg){
   const status=h('span',{class:'chip',id:'auth-status'},'Connexion au service…');
   const heading=h('h2',{class:'auth-title'},'Bon retour');
   const subheading=h('p',{class:'muted auth-copy'},'Connectez-vous pour retrouver vos présentations.');
+  const displayName=h('input',{id:'f-display-name',type:'text',autocomplete:'name',placeholder:'Ex. Marie Dupont',maxlength:'40'});
+  const displayNameRow=h('label',{class:'field',hidden:true},h('span',null,'Votre nom'),displayName);
   const u=h('input',{id:'f-user',type:'email',autocomplete:'email',placeholder:'ex. marie@exemple.fr',maxlength:'254',autocapitalize:'none',spellcheck:'false'});
   const p=h('input',{id:'f-pass',type:'password',autocomplete:'current-password',placeholder:'Au moins 10 caractères'});
   const p2=h('input',{id:'f-pass2',type:'password',autocomplete:'new-password',placeholder:'Retapez le mot de passe'});
@@ -408,15 +410,16 @@ function viewAuth(msg){
   function sw(t){
     tab=t;err.textContent='';
     t1.classList.toggle('on',t==='login');t2.classList.toggle('on',t==='register');
-    row2.hidden=t==='login';forgot.hidden=t==='register';go.textContent=t==='login'?'Se connecter':'Créer mon compte';
+    displayNameRow.hidden=t==='login';row2.hidden=t==='login';forgot.hidden=t==='register';go.textContent=t==='login'?'Se connecter':'Créer mon compte';
     heading.textContent=t==='login'?'Bon retour':'Créez votre compte';
     subheading.textContent=t==='login'
       ?'Connectez-vous pour retrouver vos présentations.'
-      :'Inscrivez-vous avec votre adresse e-mail et choisissez un mot de passe.';
+      :'Inscrivez-vous avec votre nom, votre adresse e-mail et un mot de passe.';
     p.autocomplete=t==='login'?'current-password':'new-password';
   }
   const form=h('form',{novalidate:true},
     h('div',{class:'tabs'},t1,t2),
+    displayNameRow,
     h('label',{class:'field'},h('span',null,'Adresse e-mail'),u),
     h('label',{class:'field'},h('span',null,'Mot de passe'),h('div',{class:'pw'},p,eye)),
     row2,err,
@@ -426,13 +429,15 @@ function viewAuth(msg){
     ev.preventDefault();err.textContent='';
     if(!S.ready){err.textContent='Connexion au service en cours, patientez quelques secondes.';return}
     const name=u.value.trim().toLowerCase();
+    const publicName=displayName.value.trim().replace(/\s+/g,' ');
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(name)){err.textContent='Saisissez une adresse e-mail valide.';return}
+    if(tab==='register'&&(publicName.length<2||publicName.length>40)){err.textContent='Saisissez votre nom (2 à 40 caractères).';return}
     if(p.value.length<10){err.textContent='Le mot de passe doit contenir au moins 10 caractères.';return}
     if(tab==='register'&&p.value!==p2.value){err.textContent='Les deux mots de passe ne sont pas identiques.';return}
     if(Date.now()<lockUntil){err.textContent='Trop d’essais. Patientez quelques secondes avant de réessayer.';return}
     go.disabled=true;
     try{
-      const user=tab==='login'?await login(name,p.value):await register(name,p.value);
+      const user=tab==='login'?await login(name,p.value):await register(name,p.value,publicName);
       await enter(user.id);
     }catch(ex){
       err.textContent=ex.userMsg||'Une erreur est survenue. Réessayez.';
@@ -735,7 +740,7 @@ async function viewAdmin(){
         h('button',{class:'btn',onclick:logout},'Se déconnecter'))),
     h('p',{class:'muted'},'Chargement des comptes et des présentations…')));
   const [profilesResult,decksResult]=await Promise.all([
-    S.db.from('profiles').select('id,email,role,created_at').order('email'),
+    S.db.from('profiles').select('id,email,display_name,role,created_at').order('display_name'),
     S.db.from('decks').select('id,owner,title,shared,payload,updated_at,created_at').order('updated_at',{ascending:false})
   ]);
   if(profilesResult.error||decksResult.error){
@@ -743,12 +748,13 @@ async function viewAdmin(){
     viewHome();return;
   }
   S.adminProfiles=profilesResult.data||[];
-  const names=new Map(S.adminProfiles.map(p=>[p.id,p.email]));
+  const names=new Map(S.adminProfiles.map(p=>[p.id,p.display_name||p.email.split('@')[0]]));
   S.adminDecks=(decksResult.data||[]).map(row=>({...row.payload,id:row.id,owner:row.owner,ownerUsername:names.get(row.owner)||'Compte supprimé',shared:row.shared,updated:Date.parse(row.updated_at)||0}));
   const users=h('div',{class:'admin-users'});
   for(const p of S.adminProfiles){
     users.append(h('div',{class:'admin-user'},
-      h('div',null,h('strong',null,p.email),' ',h('span',{class:'role'+(p.role==='admin'?' admin':'')},p.role==='admin'?'Administrateur':'Utilisateur')),
+      h('div',null,h('strong',null,p.display_name||p.email.split('@')[0]),' ',h('span',{class:'role'+(p.role==='admin'?' admin':'')},p.role==='admin'?'Administrateur':'Utilisateur'),
+        h('div',{class:'project-owner'},p.email)),
       h('button',{class:'btn'+(p.role==='admin'?' danger':''),
         disabled:p.id===S.userId&&p.role==='admin',
         onclick:()=>changeRole(p,p.role==='admin'?'user':'admin')},

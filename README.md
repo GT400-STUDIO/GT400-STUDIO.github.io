@@ -4,12 +4,12 @@ Carteo is a browser-based editor for interactive presentations. The public site 
 
 The workspace includes customizable starter templates for interactive presentations, creative portfolios, and product launches.
 
-New accounts include a display name shown in the administrator account list and presentation ownership labels. In the editor, add and style text, images, interactive zones, and decorative shapes. Text supports multiple fonts, emphasis, and alignment; cards have coordinated color palettes, gradient backgrounds, and selectable presentation transitions. PDF exports include decorative shapes and text styling.
+New accounts include a display name shown in the administrator account list and presentation ownership labels. From the account menu, update your display name and profile photo. The editor also includes precise position and size controls, card alignment, layer ordering, text, images, interactive zones, and decorative shapes. Text supports multiple fonts, emphasis, and alignment; cards have coordinated color palettes, gradient backgrounds, and selectable presentation transitions. PDF exports include decorative shapes and text styling.
 
 ## Configure the backend
 
 1. Create a Supabase project.
-2. Open **SQL Editor**, paste and run the current [`supabase/setup.sql`](supabase/setup.sql). If you already use Carteo, run this updated script again to add profile display names and backfill existing accounts; it keeps presentation data.
+2. Open **SQL Editor**, paste and run the current [`supabase/setup.sql`](supabase/setup.sql). If you already use Carteo, run this updated script again to add profile display names and photos and backfill existing accounts; it keeps presentation data.
 3. In **Authentication → Providers → Email**, keep the Email provider enabled and disable **Confirm email** for immediate sign-in after registration.
 4. In **Project Settings → API**, copy the project URL and the public anon/publishable key into `config.js`:
 

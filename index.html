@@ -98,7 +98,12 @@ input[type=color]{width:44px;height:34px;padding:0;border:1px solid var(--line);
 .sidebar-create span{font-size:20px;line-height:1}
 .sidebar-bottom{display:grid;gap:10px;margin-top:auto}
 .sidebar-account{display:grid;grid-template-columns:34px minmax(0,1fr) 30px;gap:9px;align-items:center;padding:11px 5px 0;border-top:1px solid var(--line)}
-.avatar{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:#eee9ff;color:#6045d3;font-weight:700}
+.avatar{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;overflow:hidden;background:#eee9ff;color:#6045d3;font-weight:700;flex:none}
+.avatar img{width:100%;height:100%;object-fit:cover}
+.settings-avatar{width:88px;height:88px;font-size:30px}
+.profile-preview{display:flex;justify-content:center;padding:8px}
+.admin-user-main{display:flex;align-items:center;gap:10px;min-width:0}
+.admin-user-info{min-width:0}
 .account-email{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600;color:#555269}
 .account-menu{border:0;background:transparent;color:var(--muted);font-size:19px;cursor:pointer;border-radius:8px}
 .account-menu:hover{background:var(--surface2)}
@@ -220,6 +225,9 @@ input[type=color]{width:44px;height:34px;padding:0;border:1px solid var(--line);
 .sw button.on{border-color:#fff}
 .imgprev{width:100%;aspect-ratio:16/9;border-radius:8px;background:#f4f3f8 center/contain no-repeat;border:1px solid var(--line)}
 .sechead{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:18px 0 10px;font-weight:600}
+.layout-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.layout-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.layout-actions .btn{padding:7px 4px;font-size:12px}
 /* présentation plein écran */
 .pres{position:fixed;inset:0;z-index:50;background:#05060d;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
   padding:max(10px,env(safe-area-inset-top,0px)) max(10px,env(safe-area-inset-right,0px)) max(10px,env(safe-area-inset-bottom,0px)) max(10px,env(safe-area-inset-left,0px))}
@@ -465,7 +473,7 @@ function setStatus(ok,msg){
 function setAuthMsg(m){const e=$('#auth-err');if(e)e.textContent=m}
 
 async function enter(userId){
-  const {data:profile,error}=await S.db.from('profiles').select('id,email,role').eq('id',userId).single();
+  const {data:profile,error}=await S.db.from('profiles').select('id,email,display_name,avatar_data,role').eq('id',userId).single();
   if(error){
     if(error.code==='PGRST116')throw uerr('Ce compte n’a pas de profil Carteo. Vérifiez que setup.sql a été exécuté, puis recréez le compte.');
     throw backendError(error);
@@ -474,6 +482,12 @@ async function enter(userId){
   S.user=profile.email;S.userId=profile.id;S.profile=profile;
   await loadDecks();
   viewHome();
+}
+function profileAvatar(profile,className){
+  const name=profile&&profile.display_name||profile&&profile.email||'Carteo';
+  return h('span',{class:'avatar'+(className?' '+className:'')},profile&&profile.avatar_data
+    ?h('img',{src:profile.avatar_data,alt:''})
+    :name.trim().slice(0,1).toUpperCase());
 }
 async function logout(){
   const {error}=await S.db.auth.signOut();
@@ -685,9 +699,10 @@ function viewHome(){
       h('button',{class:'side-link',type:'button',onclick:chooseTemplate},h('span',{class:'side-icon'},'✦'),'Modèles'),
       h('button',{class:'sidebar-create',type:'button',onclick:chooseTemplate},h('span',null,'+'),' Créer un design'),
       h('div',{class:'sidebar-bottom'},
+        h('button',{class:'side-link',type:'button',onclick:profileSettings},h('span',{class:'side-icon'},'⚙'),'Paramètres'),
         S.profile&&S.profile.role==='admin'?h('button',{class:'side-link',type:'button',onclick:viewAdmin},h('span',{class:'side-icon'},'⚙'),'Administration'):null,
-        h('div',{class:'sidebar-account'},h('span',{class:'avatar'},(S.user||'C').slice(0,1).toUpperCase()),
-          h('span',{class:'account-email'},S.user),
+        h('div',{class:'sidebar-account'},profileAvatar(S.profile),
+          h('span',{class:'account-email',title:S.profile.display_name||S.user},S.profile.display_name||S.user),
           h('button',{class:'account-menu',type:'button','aria-label':'Options du compte',onclick:()=>accountMenu()},'···')))),
     h('main',{class:'shell home-main'},
       h('header',{class:'home-topbar'},
@@ -707,11 +722,55 @@ function viewHome(){
 }
 function accountMenu(){
   const m=h('div',{class:'modal'},h('div',{class:'box account-menu-box',role:'dialog','aria-label':'Options du compte'},
-    h('h3',null,S.user),
+    h('h3',null,S.profile.display_name||S.user),
+    h('button',{class:'btn',onclick:()=>{m.remove();profileSettings()}},'Paramètres du profil'),
     h('button',{class:'btn',onclick:()=>{m.remove();passwordModal()}},'Changer le mot de passe'),
     h('button',{class:'btn',onclick:()=>{m.remove();logout()}},'Se déconnecter'),
     h('button',{class:'btn ghost',onclick:()=>m.remove()},'Fermer')));
   document.body.append(m);
+}
+function profileSettings(){
+  let avatarData=S.profile.avatar_data||null;
+  const name=h('input',{type:'text',maxlength:'40',autocomplete:'name',value:S.profile.display_name||'',placeholder:'Votre nom'});
+  const preview=h('div',{class:'profile-preview'});
+  const err=h('div',{class:'err',role:'alert'});
+  const save=h('button',{class:'btn primary',type:'button',onclick:saveProfile},'Enregistrer');
+  const modal=h('div',{class:'modal'},h('div',{class:'box',role:'dialog','aria-label':'Paramètres du profil'},
+    h('h3',null,'Paramètres du profil'),
+    preview,
+    h('div',{class:'row'},
+      h('button',{class:'btn',type:'button',onclick:chooseAvatar},'Changer la photo'),
+      h('button',{class:'btn ghost',type:'button',onclick:()=>{avatarData=null;renderPreview()}},'Retirer la photo')),
+    fld('Nom affiché',name),
+    err,
+    h('div',{class:'row end'},
+      h('button',{class:'btn',type:'button',onclick:()=>modal.remove()},'Annuler'),save)));
+  function renderPreview(){preview.replaceChildren(profileAvatar({...S.profile,display_name:name.value,avatar_data:avatarData},'settings-avatar'))}
+  function chooseAvatar(){
+    const input=h('input',{type:'file',accept:'image/*'});
+    input.addEventListener('change',async()=>{
+      const file=input.files&&input.files[0];if(!file)return;
+      try{avatarData=await shrink(file);renderPreview();err.textContent=''}
+      catch(ex){err.textContent=ex.userMsg||'Impossible de lire cette image.'}
+    });
+    input.click();
+  }
+  async function saveProfile(){
+    const displayName=name.value.trim().replace(/\s+/g,' ');
+    if(displayName.length<2||displayName.length>40){err.textContent='Le nom doit contenir entre 2 et 40 caractères.';return}
+    save.disabled=true;err.textContent='';
+    try{
+      const {data,error}=await S.db.from('profiles')
+        .update({display_name:displayName,avatar_data:avatarData})
+        .eq('id',S.userId).select('id,email,display_name,avatar_data,role').single();
+      if(error)throw error;
+      if(!data)throw new Error('Profil utilisateur introuvable.');
+      S.profile=data;modal.remove();
+      if(S.mode==='admin')await viewAdmin();else viewHome();
+      toast('Profil mis à jour');
+    }catch(ex){err.textContent=backendError(ex).userMsg;save.disabled=false}
+  }
+  renderPreview();document.body.append(modal);
 }
 function chooseTemplate(){
   const cards=TEMPLATES.map((template,index)=>{
@@ -740,7 +799,7 @@ async function viewAdmin(){
         h('button',{class:'btn',onclick:logout},'Se déconnecter'))),
     h('p',{class:'muted'},'Chargement des comptes et des présentations…')));
   const [profilesResult,decksResult]=await Promise.all([
-    S.db.from('profiles').select('id,email,display_name,role,created_at').order('display_name'),
+    S.db.from('profiles').select('id,email,display_name,avatar_data,role,created_at').order('display_name'),
     S.db.from('decks').select('id,owner,title,shared,payload,updated_at,created_at').order('updated_at',{ascending:false})
   ]);
   if(profilesResult.error||decksResult.error){
@@ -753,8 +812,9 @@ async function viewAdmin(){
   const users=h('div',{class:'admin-users'});
   for(const p of S.adminProfiles){
     users.append(h('div',{class:'admin-user'},
-      h('div',null,h('strong',null,p.display_name||p.email.split('@')[0]),' ',h('span',{class:'role'+(p.role==='admin'?' admin':'')},p.role==='admin'?'Administrateur':'Utilisateur'),
-        h('div',{class:'project-owner'},p.email)),
+      h('div',{class:'admin-user-main'},profileAvatar(p),
+        h('div',{class:'admin-user-info'},h('strong',null,p.display_name||p.email.split('@')[0]),' ',h('span',{class:'role'+(p.role==='admin'?' admin':'')},p.role==='admin'?'Administrateur':'Utilisateur'),
+          h('div',{class:'project-owner'},p.email))),
       h('button',{class:'btn'+(p.role==='admin'?' danger':''),
         disabled:p.id===S.userId&&p.role==='admin',
         onclick:()=>changeRole(p,p.role==='admin'?'user':'admin')},
@@ -1040,6 +1100,47 @@ function dupEl(){
   const n=structuredClone(e);n.id=uid();n.x=clamp(n.x+3,0,100-n.w);n.y=clamp(n.y+3,0,100-n.h);
   c.els.push(n);S.selId=n.id;touch();renderStage();renderInspector();
 }
+function layoutField(e,key,label){
+  const max=()=>key==='x'?100-e.w:key==='y'?100-e.h:key==='w'?100-e.x:100-e.y;
+  const min=key==='w'||key==='h'?4:0;
+  const input=h('input',{type:'number',min,max:max(),step:1,value:Math.round(e[key]),'aria-label':label});
+  input.addEventListener('change',()=>{
+    const value=Number(input.value);
+    if(!Number.isFinite(value)){input.value=e[key];return}
+    e[key]=clamp(value,min,max());input.value=e[key];onEdit();
+  });
+  return fld(label,input,'%');
+}
+function alignElement(e,axis,edge){
+  if(axis==='x')e.x=edge==='start'?0:edge==='center'?(100-e.w)/2:100-e.w;
+  else e.y=edge==='start'?0:edge==='center'?(100-e.h)/2:100-e.h;
+  touch();renderStage();renderInspector();
+}
+function moveElementLayer(e,edge){
+  const els=curCard().els,from=els.findIndex(item=>item.id===e.id);
+  if(from<0)return;
+  const [item]=els.splice(from,1);els.splice(edge==='front'?els.length:0,0,item);
+  touch();renderStage();renderInspector();
+}
+function layoutPanel(e){
+  return h('div',null,
+    h('div',{class:'sechead'},'Position et dimensions'),
+    h('div',{class:'layout-grid'},
+      layoutField(e,'x','Horizontal'),layoutField(e,'y','Vertical'),
+      layoutField(e,'w','Largeur'),layoutField(e,'h','Hauteur')),
+    h('div',{class:'sechead'},'Aligner sur la carte'),
+    h('div',{class:'layout-actions'},
+      h('button',{class:'btn',type:'button',onclick:()=>alignElement(e,'x','start')},'À gauche'),
+      h('button',{class:'btn',type:'button',onclick:()=>alignElement(e,'x','center')},'Centrer X'),
+      h('button',{class:'btn',type:'button',onclick:()=>alignElement(e,'x','end')},'À droite'),
+      h('button',{class:'btn',type:'button',onclick:()=>alignElement(e,'y','start')},'En haut'),
+      h('button',{class:'btn',type:'button',onclick:()=>alignElement(e,'y','center')},'Centrer Y'),
+      h('button',{class:'btn',type:'button',onclick:()=>alignElement(e,'y','end')},'En bas')),
+    h('div',{class:'sechead'},'Ordre des éléments'),
+    h('div',{class:'row'},
+      h('button',{class:'btn',type:'button',onclick:()=>moveElementLayer(e,'back')},'Arrière-plan'),
+      h('button',{class:'btn',type:'button',onclick:()=>moveElementLayer(e,'front')},'Premier plan')));
+}
 function renderInspector(){
   const box=E.insp;box.replaceChildren();
   const c=curCard(),e=c.els.find(x=>x.id===S.selId);
@@ -1071,16 +1172,15 @@ function renderInspector(){
       h('div',{class:'field'},h('span',null,'Style'),seg(e,'bold',[[false,'Normal'],[true,'Gras']])),
       h('div',{class:'field'},h('span',null,'Italique'),seg(e,'italic',[[false,'Désactivé'],[true,'Activé']])),
       h('div',{class:'field'},h('span',null,'Souligné'),seg(e,'underline',[[false,'Non'],[true,'Oui']])),
-      h('div',{class:'field'},h('span',null,'Ombre'),seg(e,'shadow',[[false,'Non'],[true,'Oui']])),
-      actions);
+      h('div',{class:'field'},h('span',null,'Ombre'),seg(e,'shadow',[[false,'Non'],[true,'Oui']])));
   }else if(e.t==='image'){
-    box.append(h('h2',null,'Image'),imgField('Image affichée sur la carte',e,'img'),actions);
+    box.append(h('h2',null,'Image'),imgField('Image affichée sur la carte',e,'img'));
   }else if(e.t==='shape'){
     box.append(h('h2',null,'Forme décorative'),
       h('div',{class:'field'},h('span',null,'Type'),seg(e,'shapeType',[['rect','Carré'],['circle','Cercle'],['pill','Pilule'],['diamond','Losange'],['star','Étoile'],['line','Ligne']])),
       h('div',{class:'field'},h('span',null,'Couleur'),swatches(e,'fill',COLORS)),
       fld('Opacité',range(e,'opacity',.1,1,.05)),
-      fld('Rotation',range(e,'rotate',-180,180,5)),actions);
+      fld('Rotation',range(e,'rotate',-180,180,5)));
   }else{
     box.append(h('h2',null,'Zone cliquable'),
       fld('Texte sur la zone',txt(e,'label',{max:40})),
@@ -1103,8 +1203,8 @@ function renderInspector(){
       s.addEventListener('change',()=>{e.goto=s.value||null;touch()});
       box.append(fld('Carte à ouvrir',s,'Pendant la présentation, un clic ouvre cette carte.'));
     }
-    box.append(actions);
   }
+  box.append(layoutPanel(e),actions);
 }
 
 /* ---------- Présentation ---------- */

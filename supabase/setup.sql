@@ -2,12 +2,27 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   email text not null,
   display_name text not null default '',
+  avatar_data text,
   role text not null default 'user' check (role in ('user', 'admin')),
   created_at timestamptz not null default now()
 );
 
 alter table public.profiles add column if not exists email text;
 alter table public.profiles add column if not exists display_name text not null default '';
+alter table public.profiles add column if not exists avatar_data text;
+do $$
+begin
+  if not exists (
+    select 1 from pg_catalog.pg_constraint
+    where conname = 'profiles_avatar_data_size_check'
+      and conrelid = 'public.profiles'::regclass
+  ) then
+    alter table public.profiles
+      add constraint profiles_avatar_data_size_check
+      check (avatar_data is null or pg_catalog.length(avatar_data) <= 225000);
+  end if;
+end
+$$;
 update public.profiles p
 set email = lower(u.email)
 from auth.users u
@@ -195,6 +210,12 @@ create policy "Profiles visible to self and admins"
   on public.profiles for select to authenticated
   using (id = (select auth.uid()) or (select public.is_carteo_admin()));
 
+drop policy if exists "Users update their own profile" on public.profiles;
+create policy "Users update their own profile"
+  on public.profiles for update to authenticated
+  using (id = (select auth.uid()))
+  with check (id = (select auth.uid()));
+
 drop policy if exists "Decks visible to owners, admins, and public links" on public.decks;
 create policy "Decks visible to owners, admins, and public links"
   on public.decks for select to anon, authenticated
@@ -250,6 +271,7 @@ grant execute on function public.set_carteo_user_role(uuid, text) to authenticat
 
 grant usage on schema public to anon, authenticated;
 grant select on public.profiles to authenticated;
+grant update (display_name, avatar_data) on public.profiles to authenticated;
 grant select, insert, update, delete on public.decks to authenticated;
 grant select on public.decks to anon;
 grant select, insert, update, delete on public.images to authenticated;

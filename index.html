@@ -316,7 +316,7 @@ function h(tag,props,...kids){
 }
 const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const lsSet=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};
-const S={db:null,dl:null,ready:false,user:null,userId:null,profile:null,decks:[],decksLoaded:false,adminProfiles:[],adminDecks:[],deck:null,cardId:null,selId:null,mode:'auth',saving:Promise.resolve(),t:null,rt:null,dirty:false};
+const S={db:null,dl:null,ready:false,user:null,userId:null,profile:null,decks:[],decksLoaded:false,adminProfiles:[],adminDecks:[],deck:null,cardId:null,selId:null,mode:'auth',returnToAdmin:false,saving:Promise.resolve(),t:null,rt:null,dirty:false};
 const E={};
 const app=$('#app');
 const imgCache=new Map();
@@ -492,7 +492,7 @@ function profileAvatar(profile,className){
 async function logout(){
   const {error}=await S.db.auth.signOut();
   if(error){toast('Impossible de fermer la session.',true);return}
-  S.user=null;S.userId=null;S.profile=null;S.decks=[];S.deck=null;
+  S.user=null;S.userId=null;S.profile=null;S.decks=[];S.deck=null;S.returnToAdmin=false;
   S.adminProfiles=[];S.adminDecks=[];imgCache.clear();
   viewAuth();
 }
@@ -808,7 +808,7 @@ async function viewAdmin(){
   }
   S.adminProfiles=profilesResult.data||[];
   const names=new Map(S.adminProfiles.map(p=>[p.id,p.display_name||p.email.split('@')[0]]));
-  S.adminDecks=(decksResult.data||[]).map(row=>({...row.payload,id:row.id,owner:row.owner,ownerUsername:names.get(row.owner)||'Compte supprimé',shared:row.shared,updated:Date.parse(row.updated_at)||0}));
+  S.adminDecks=(decksResult.data||[]).map(row=>({...row.payload,id:row.id,adminOwnerId:row.owner,ownerUsername:names.get(row.owner)||'Compte supprimé',shared:row.shared,updated:Date.parse(row.updated_at)||0}));
   const users=h('div',{class:'admin-users'});
   for(const p of S.adminProfiles){
     users.append(h('div',{class:'admin-user'},
@@ -828,7 +828,13 @@ async function viewAdmin(){
       h('div',null,h('h3',null,d.title||'Sans titre'),
         h('div',{class:'project-owner'},'Créé par '+d.ownerUsername),
         h('div',{class:'muted',style:'font-size:13px'},(d.cards||[]).length+' carte'+((d.cards||[]).length>1?'s':'')+' · '+(d.shared?'Partagée':'Privée'))),
-      h('button',{class:'btn primary',onclick:()=>present(d,0)},'Consulter la présentation')));
+      h('div',{class:'row'},
+        h('button',{class:'btn primary',onclick:()=>present(d,0)},'Consulter'),
+        h('button',{class:'btn',onclick:()=>exportPdf(d)},'Télécharger PDF'),
+        h('button',{class:'btn',onclick:()=>openEditor(d.id,d,true)},'Modifier'),
+        h('button',{class:'btn danger',onclick:async()=>{
+          if(await confirmBox('Supprimer définitivement « '+(d.title||'Sans titre')+' » créé par '+d.ownerUsername+' ? Cette action est irréversible.'))await removeDeck(d,true);
+        }},'Supprimer'))));
   }
   app.replaceChildren(h('div',{class:'shell'},
     h('div',{class:'bar'},h('div',{class:'brand'},h('i'),'Carteo · Administration'),
@@ -883,11 +889,14 @@ async function newDeck(d){
     await loadDecks();openEditor(id,d);
   }catch(ex){toast(backendError(ex).userMsg,true)}
 }
-async function removeDeck(d){
+async function removeDeck(d,fromAdmin){
+  if(fromAdmin&&(!S.profile||S.profile.role!=='admin')){toast('Action réservée aux administrateurs.',true);return}
   try{
     const {error}=await S.db.from('decks').delete().eq('id',d.id);
     if(error)throw error;
-    await loadDecks();viewHome();toast('Présentation supprimée');
+    if(fromAdmin)await viewAdmin();
+    else{await loadDecks();viewHome()}
+    toast('Présentation supprimée');
   }catch(ex){toast(backendError(ex).userMsg,true)}
 }
 
@@ -903,7 +912,7 @@ function flush(){
   clearTimeout(S.t);
   if(!S.deck||!S.dirty)return S.saving;
   S.dirty=false;
-  const d=structuredClone(S.deck),id=d.id;delete d.id;
+  const d=structuredClone(S.deck),id=d.id;delete d.id;delete d.adminOwnerId;delete d.ownerUsername;
   S.saving=S.saving.then(async()=>{
     try{
       const {error}=await S.db.from('decks').update({
@@ -921,14 +930,19 @@ function flush(){
 }
 async function leaveEdit(){
   await flush();
+  if(S.returnToAdmin){
+    S.returnToAdmin=false;S.deck=null;S.selId=null;E.stage=null;
+    await viewAdmin();return;
+  }
   try{await loadDecks()}catch(ex){toast(backendError(ex).userMsg,true)}
   S.deck=null;S.selId=null;E.stage=null;
   viewHome();
 }
 
 /* ---------- Éditeur ---------- */
-function openEditor(id,data){
+function openEditor(id,data,fromAdmin){
   S.deck=structuredClone(data);S.deck.id=id;S.dirty=false;
+  S.returnToAdmin=!!fromAdmin;
   S.cardId=S.deck.cards[0].id;S.selId=null;S.mode='edit';
   viewEdit();
 }
